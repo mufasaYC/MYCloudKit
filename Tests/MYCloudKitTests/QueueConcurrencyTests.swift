@@ -116,6 +116,23 @@ final class QueueConcurrencyTests: XCTestCase {
         )
     }
 
+    func testSavesInOneProcessKeepAnotherProcesssTransactions() {
+        let directoryURL = temporaryDirectoryURL()
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+
+        let app = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        let widget = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        let fromWidget = makeTransaction(recordName: "widget")
+        widget.mutate { $0.append(fromWidget) }
+        let fromApp = makeTransaction(recordName: "app")
+        _ = app.enqueueSaves([fromApp])
+
+        XCTAssertEqual(
+            MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL)).snapshot.map(\.id),
+            [fromWidget.id, fromApp.id]
+        )
+    }
+
     func testDiscardingQueuedChangesFiltersByGroup() {
         let journal = makeTransaction(recordName: "journal", zoneName: "Journals")
         let ungrouped = makeTransaction(recordName: "ungrouped", zoneName: nil)

@@ -78,6 +78,9 @@ extension MYSyncEngine {
         func beginSending(where isIncluded: (Transaction) -> Bool) -> [Transaction] {
             lock.lock()
             defer { lock.unlock() }
+            cache.withTransactionQueueLock {
+                reloadIfSavedElsewhere()
+            }
             let picked = transactions.filter(isIncluded)
             sendingIDs.formUnion(picked.map(\.id))
             return picked
@@ -93,11 +96,10 @@ extension MYSyncEngine {
         ///
         /// - Returns: The replaced saves. Their staged assets are no longer needed.
         func enqueueSaves(_ saves: [Transaction]) -> [Transaction] {
-            lock.lock()
-            defer { lock.unlock() }
-            let replaced = Self.enqueueSaves(saves, into: &transactions, sendingIDs: sendingIDs)
-            cache.cacheTransactionQueue(transactions)
-            return replaced
+            // Through `mutate`, so the save is made to the queue every process shares, never over it.
+            mutate { queue in
+                Self.enqueueSaves(saves, into: &queue, sendingIDs: self.sendingIDs)
+            }
         }
 
         /// Every save holds the whole record, so a newer one makes any waiting save of the same record redundant.
