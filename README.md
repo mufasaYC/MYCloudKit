@@ -242,7 +242,8 @@ The engine also takes care not to hammer CloudKit when syncing fails:
 
 - **Throttling:** when CloudKit returns a `retryAfterSeconds`, no sync is attempted before that time, whether it is triggered by an edit, `beginSync()` or a foreground. A single retry is scheduled for when it expires.
 - **Transient errors:** network and server errors without a hint are retried automatically with exponential backoff (2s, 4s, 8s, … up to about 5 minutes, with jitter). The backoff resets after a successful sync.
-- **Account-wide errors:** on `.quotaExceeded`, iCloud account errors or a misconfigured container, syncing pauses and `syncPausedError` is set. Edits stay queued, and syncing resumes when the app returns to the foreground or you call `beginSync()`, for example after the user frees up iCloud storage.
+- **Account-wide errors:** on `.quotaExceeded`, iCloud account errors or a misconfigured container, syncing pauses and `syncPausedError` is set. Edits stay queued, and syncing resumes when the app returns to the foreground (on a Mac, when it becomes active) or you call `beginSync()`, for example after the user frees up iCloud storage.
+- **Relaunching:** edits still queued when the app quit are sent as soon as the engine is created at the next launch, without waiting for a new edit.
 - **Oversized requests:** a batch rejected with `.limitExceeded` is split into smaller requests instead of being retried unchanged.
 
 ```swift
