@@ -40,6 +40,82 @@ final class QueueConcurrencyTests: XCTestCase {
         )
     }
 
+    func testQueuesInTwoProcessesKeepEachOthersTransactions() {
+        let directoryURL = temporaryDirectoryURL()
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+
+        // Two processes in one App Group, such as an app and its widget, each with its own queue.
+        let app = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        let widget = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        let fromApp = makeTransaction(recordName: "app")
+        let fromWidget = makeTransaction(recordName: "widget")
+
+        app.mutate { $0.append(fromApp) }
+        widget.mutate { $0.append(fromWidget) }
+        let later = makeTransaction(recordName: "later")
+        app.mutate { $0.append(later) }
+
+        let expected = [fromApp.id, fromWidget.id, later.id]
+        XCTAssertEqual(app.snapshot.map(\.id), expected)
+        XCTAssertEqual(widget.snapshot.map(\.id), expected)
+        XCTAssertEqual(MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL)).snapshot.map(\.id), expected)
+    }
+
+    func testTransactionsSentByAnotherProcessStayRemoved() {
+        let directoryURL = temporaryDirectoryURL()
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+
+        let app = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        let sent = makeTransaction(recordName: "sent")
+        let waiting = makeTransaction(recordName: "waiting")
+        app.mutate { $0.append(contentsOf: [sent, waiting]) }
+
+        // Another process sends one and removes it.
+        let widget = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        widget.mutate { $0.removeAll { $0.id == sent.id } }
+
+        let edit = makeTransaction(recordName: "edit")
+        app.mutate { $0.append(edit) }
+
+        XCTAssertEqual(app.snapshot.map(\.id), [waiting.id, edit.id])
+        XCTAssertEqual(widget.snapshot.map(\.id), [waiting.id, edit.id])
+    }
+
+    func testConcurrentChangesFromTwoProcessesAreAllKept() {
+        let directoryURL = temporaryDirectoryURL()
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+
+        let queues = [
+            MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL)),
+            MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL)),
+        ]
+        let appended = (0..<300).map { makeTransaction(recordName: "item-\($0)") }
+        DispatchQueue.concurrentPerform(iterations: appended.count) { index in
+            queues[index % queues.count].mutate { $0.append(appended[index]) }
+        }
+
+        for queue in queues {
+            XCTAssertEqual(Set(queue.snapshot.map(\.id)), Set(appended.map(\.id)))
+        }
+    }
+
+    func testAnUnreadableSavedQueueKeepsTheQueueInMemory() throws {
+        let directoryURL = temporaryDirectoryURL()
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+
+        let queue = MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL))
+        let transaction = makeTransaction(recordName: "kept")
+        queue.mutate { $0.append(transaction) }
+        try Data("not a queue".utf8).write(to: directoryURL.appendingPathComponent("transaction_cache.json"))
+
+        XCTAssertEqual(queue.snapshot.map(\.id), [transaction.id])
+        queue.mutate { _ in }
+        XCTAssertEqual(
+            MYSyncEngine.TransactionQueue(cache: makeCache(at: directoryURL)).snapshot.map(\.id),
+            [transaction.id]
+        )
+    }
+
     func testDiscardingQueuedChangesFiltersByGroup() {
         let journal = makeTransaction(recordName: "journal", zoneName: "Journals")
         let ungrouped = makeTransaction(recordName: "ungrouped", zoneName: nil)
