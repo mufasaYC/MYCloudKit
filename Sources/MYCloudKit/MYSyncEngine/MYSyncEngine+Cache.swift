@@ -17,6 +17,10 @@ extension MYSyncEngine {
         private var transactionQueueFileURL: URL {
             cacheDirectoryURL.appendingPathComponent("transaction_cache.json")
         }
+
+        private var transactionQueueLockFileURL: URL {
+            cacheDirectoryURL.appendingPathComponent("transaction_cache.lock")
+        }
         
         private var zoneIDsFileURL: URL {
             cacheDirectoryURL.appendingPathComponent("zoneIDs.json")
@@ -90,13 +94,74 @@ extension MYSyncEngine.Cache {
     
     /// Retrieves the saved transaction queue, or returns an empty array if not found.
     func retrieveTransactionQueue() -> [Transaction] {
+        readTransactionQueue() ?? []
+    }
+
+    /// The saved transaction queue: empty when none is saved, `nil` when it can't be read.
+    func readTransactionQueue() -> [Transaction]? {
+        let data: Data
         do {
-            let data = try Data(contentsOf: transactionQueueFileURL)
-            let transactions = try JSONDecoder().decode([Transaction].self, from: data)
-            return transactions
-        } catch {
+            data = try Data(contentsOf: transactionQueueFileURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
+        } catch {
+            logger.log("🛑 Failed to read transaction queue", error: error)
+            return nil
         }
+        do {
+            return try JSONDecoder().decode([Transaction].self, from: data)
+        } catch {
+            logger.log("🛑 Failed to decode transaction queue", error: error)
+            return nil
+        }
+    }
+
+    /// One saved version of the transaction queue. Every save replaces the file, so a version another process
+    /// saved differs from the last one this process read or saved.
+    struct TransactionQueueVersion: Equatable {
+        let inode: UInt64
+        let size: Int64
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+    }
+
+    /// The version of the saved transaction queue, or `nil` when none is saved.
+    func transactionQueueVersion() -> TransactionQueueVersion? {
+        var info = stat()
+        guard stat(transactionQueueFileURL.path, &info) == 0 else {
+            return nil
+        }
+        return .init(
+            inode: UInt64(info.st_ino),
+            size: Int64(info.st_size),
+            modifiedSeconds: Int(info.st_mtimespec.tv_sec),
+            modifiedNanoseconds: Int(info.st_mtimespec.tv_nsec)
+        )
+    }
+
+    /// Runs `body` holding the lock on the saved transaction queue, which every process sharing this cache takes,
+    /// such as an app, its widgets and its extensions in one App Group.
+    ///
+    /// The lock is held only while the queue is read or saved, never across a CloudKit request. Without a lock file,
+    /// `body` runs unlocked, as it did before there was one.
+    ///
+    /// - Important: Not reentrant: a process taking it again while holding it waits for itself.
+    func withTransactionQueueLock<T>(_ body: () throws -> T) rethrows -> T {
+        let descriptor = open(transactionQueueLockFileURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else {
+            return try body()
+        }
+        defer { close(descriptor) }
+        var isLocked = flock(descriptor, LOCK_EX) == 0
+        while !isLocked, errno == EINTR {
+            isLocked = flock(descriptor, LOCK_EX) == 0
+        }
+        defer {
+            if isLocked {
+                flock(descriptor, LOCK_UN)
+            }
+        }
+        return try body()
     }
 }
 

@@ -83,7 +83,7 @@ The public database is not supported.
 `databaseScopes` controls what is fetched and subscribed to. Synced records are always uploaded
 to the database that owns their zone.
 
-> Note: If you're going to be fetching/syncing from outside the main app target, make sure you provide `userDefaultsSuiteName` of the App Group so we can fetch correctly and efficiently.
+> Note: If you're going to be fetching/syncing from outside the main app target, make sure you provide `userDefaultsSuiteName` of the App Group so we can fetch correctly and efficiently. Every process in the App Group, such as your app, its widgets and its extensions, then shares one queue of changes waiting to sync, so a change queued in one is never lost when another saves its own.
 
 > Provide the correct `containerIdentifier` if you're not using the default one. 
 
