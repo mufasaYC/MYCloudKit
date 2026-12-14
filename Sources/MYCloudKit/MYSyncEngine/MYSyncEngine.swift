@@ -5,6 +5,8 @@
 import CloudKit
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 /// `MYSyncEngine` is the core engine responsible for managing all CloudKit sync operations.
@@ -264,6 +266,11 @@ public final class MYSyncEngine: ObservableObject {
         self.orderedDatabaseScopes.forEach { scope in
             self.subscribeToChanges(in: scope)
         }
+
+        // Send what an earlier launch left queued, as an edit would, rather than waiting for the next edit.
+        if !transactionQueue.snapshot.isEmpty {
+            queueUpdated()
+        }
     }
     
     private func addForegroundNotificationObserver() {
@@ -278,9 +285,18 @@ public final class MYSyncEngine: ObservableObject {
             name: UIApplication.willEnterForegroundNotification,
             object: nil
         )
+        #elseif canImport(AppKit)
+        // A Mac app has no foreground to return to: it comes back when it becomes active again.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(willEnterForegroundNotification),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil
+        )
         #endif
     }
     
+    /// Fetches, and sends what's queued, when the app returns to the foreground, or on a Mac becomes active.
     @objc
     private func willEnterForegroundNotification() {
         Task { [weak self] in
